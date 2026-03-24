@@ -17,9 +17,7 @@ st.title("🚚 APL Logistics Intelligence Dashboard")
 @st.cache_data
 def load_data():
     try:
-        file_id = "1RyHvfQcwuT-mIA_UVRJtNnPIpN07oKZ-"
-        url = f"https://drive.google.com/uc?id={file_id}"
-        df = pd.read_csv(url)
+        df = pd.read_csv('APL_Logistics.csv', encoding='latin1')
         return df
     except Exception as e:
         st.error(f"Error loading data: {e}")
@@ -30,6 +28,7 @@ df = load_data()
 # STOP execution if data failed
 if df is None:
     st.stop()
+
 # -----------------------------
 # DATA CLEANING
 # -----------------------------
@@ -45,14 +44,11 @@ df = df[
 # -----------------------------
 df['Delay_Gap'] = df['Days for shipping (real)'] - df['Days for shipment (scheduled)']
 
+# Avoid division by zero
 df['Efficiency_Index'] = df['Days for shipment (scheduled)'] / (df['Days for shipping (real)'] + 1)
 
-# ✅ FIXED LOGIC (On-time includes early deliveries)
 def classify(x):
-    if x > 0:
-        return "Delayed"
-    else:
-        return "On-time"
+    return "Delayed" if x > 0 else "On-time"
 
 df['Delivery_Status_New'] = df['Delay_Gap'].apply(classify)
 
@@ -63,20 +59,20 @@ st.sidebar.header("🔍 Filters")
 
 shipping_mode = st.sidebar.multiselect(
     "Shipping Mode",
-    df['Shipping Mode'].unique(),
-    default=df['Shipping Mode'].unique()
+    df['Shipping Mode'].dropna().unique(),
+    default=df['Shipping Mode'].dropna().unique()
 )
 
 region = st.sidebar.multiselect(
     "Region",
-    df['Order Region'].unique(),
-    default=df['Order Region'].unique()
+    df['Order Region'].dropna().unique(),
+    default=df['Order Region'].dropna().unique()
 )
 
 segment = st.sidebar.multiselect(
     "Customer Segment",
-    df['Customer Segment'].unique(),
-    default=df['Customer Segment'].unique()
+    df['Customer Segment'].dropna().unique(),
+    default=df['Customer Segment'].dropna().unique()
 )
 
 filtered_df = df[
@@ -84,6 +80,11 @@ filtered_df = df[
     (df['Order Region'].isin(region)) &
     (df['Customer Segment'].isin(segment))
 ]
+
+# 🚨 Handle empty filter case
+if filtered_df.empty:
+    st.warning("No data available for selected filters")
+    st.stop()
 
 # -----------------------------
 # KPI SECTION
@@ -107,13 +108,14 @@ col4.metric("Shipping Efficiency Index", f"{efficiency:.2f}")
 # -----------------------------
 st.subheader("📦 SLA Compliance by Shipping Mode")
 
-sla = filtered_df[filtered_df['Delivery_Status_New']=="On-time"] \
-    .groupby('Shipping Mode').size() / filtered_df.groupby('Shipping Mode').size()
-
-sla = sla.reset_index(name='SLA_Compliance')
+sla = (
+    filtered_df[filtered_df['Delivery_Status_New'] == "On-time"]
+    .groupby('Shipping Mode').size()
+    / filtered_df.groupby('Shipping Mode').size()
+).reset_index(name='SLA_Compliance')
 
 fig_sla = px.bar(sla, x='Shipping Mode', y='SLA_Compliance', color='Shipping Mode')
-st.plotly_chart(fig_sla, width='stretch')
+st.plotly_chart(fig_sla, use_container_width=True)
 
 # -----------------------------
 # DELAY DISTRIBUTION
@@ -121,7 +123,7 @@ st.plotly_chart(fig_sla, width='stretch')
 st.subheader("📉 Delay Distribution")
 
 fig_hist = px.histogram(filtered_df, x="Delay_Gap", nbins=50)
-st.plotly_chart(fig_hist, width='stretch')
+st.plotly_chart(fig_hist, use_container_width=True)
 
 # -----------------------------
 # DELAY RISK ANALYSIS
@@ -131,7 +133,7 @@ st.subheader("⚠️ Delay Risk Analysis")
 risk_mode = filtered_df.groupby('Shipping Mode')['Late_delivery_risk'].mean().reset_index()
 
 fig_risk = px.bar(risk_mode, x='Shipping Mode', y='Late_delivery_risk', color='Shipping Mode')
-st.plotly_chart(fig_risk, width='stretch')
+st.plotly_chart(fig_risk, use_container_width=True)
 
 # -----------------------------
 # SHIPPING MODE EFFICIENCY
@@ -141,61 +143,32 @@ st.subheader("🚚 Shipping Mode Efficiency")
 mode_delay = filtered_df.groupby('Shipping Mode')['Delay_Gap'].mean().reset_index()
 
 fig_mode = px.bar(mode_delay, x='Shipping Mode', y='Delay_Gap', color='Shipping Mode')
-st.plotly_chart(fig_mode, width='stretch')
+st.plotly_chart(fig_mode, use_container_width=True)
 
 # -----------------------------
 # GEO HEATMAP
 # -----------------------------
 st.subheader("🌍 Geographic Delay Visualization")
 
-fig_geo = px.scatter_geo(
-    filtered_df,
-    lat='Latitude',
-    lon='Longitude',
-    color='Delay_Gap',
-    hover_name='Order Country'
-)
-
-st.plotly_chart(fig_geo, width='stretch')
-
-# -----------------------------
-# MARKET ANALYSIS
-# -----------------------------
-st.subheader("🌎 Market Delay Risk")
-
-market = filtered_df.groupby('Market')['Late_delivery_risk'].mean().reset_index()
-
-fig_market = px.bar(market, x='Market', y='Late_delivery_risk', color='Market')
-st.plotly_chart(fig_market, width='stretch')
+if 'Latitude' in filtered_df.columns and 'Longitude' in filtered_df.columns:
+    fig_geo = px.scatter_geo(
+        filtered_df,
+        lat='Latitude',
+        lon='Longitude',
+        color='Delay_Gap',
+        hover_name='Order Country'
+    )
+    st.plotly_chart(fig_geo, use_container_width=True)
+else:
+    st.warning("Latitude/Longitude columns not found")
 
 # -----------------------------
-# CUSTOMER SEGMENT
-# -----------------------------
-st.subheader("👥 Customer Segment Impact")
-
-seg = filtered_df.groupby('Customer Segment')['Delay_Gap'].mean().reset_index()
-
-fig_seg = px.bar(seg, x='Customer Segment', y='Delay_Gap', color='Customer Segment')
-st.plotly_chart(fig_seg, width='stretch')
-
-# -----------------------------
-# PROFIT IMPACT
-# -----------------------------
-st.subheader("💰 Profit Impact Analysis")
-
-profit = filtered_df.groupby('Delivery_Status_New')['Order Profit Per Order'].mean().reset_index()
-
-fig_profit = px.bar(profit, x='Delivery_Status_New', y='Order Profit Per Order', color='Delivery_Status_New')
-st.plotly_chart(fig_profit, width='stretch')
-
-# -----------------------------
-# ML MODEL (FINAL CLEAN VERSION)
+# ML MODEL
 # -----------------------------
 st.subheader("🤖 Root Cause Analysis (ML Feature Importance)")
 
 model_df = df.copy()
 
-# Keep only important columns
 keep_cols = [
     'Days for shipping (real)',
     'Days for shipment (scheduled)',
@@ -209,22 +182,19 @@ keep_cols = [
     'Order Region'
 ]
 
-model_df = model_df[keep_cols]
-
-# Encode categorical variables
+model_df = model_df[keep_cols].dropna()
 model_df = pd.get_dummies(model_df, drop_first=True)
 
-# Split
 X = model_df.drop('Late_delivery_risk', axis=1)
 y = model_df['Late_delivery_risk']
 
-X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
 
-# Train model
-model = RandomForestClassifier(n_estimators=100)
+model = RandomForestClassifier(n_estimators=100, random_state=42)
 model.fit(X_train, y_train)
 
-# Feature importance
 importance = pd.DataFrame({
     'Feature': X.columns,
     'Importance': model.feature_importances_
@@ -238,7 +208,7 @@ fig_imp = px.bar(
     title="Top Factors Causing Delivery Delays"
 )
 
-st.plotly_chart(fig_imp, width='stretch')
+st.plotly_chart(fig_imp, use_container_width=True)
 
 # -----------------------------
 # EXECUTIVE INSIGHTS
@@ -246,12 +216,10 @@ st.plotly_chart(fig_imp, width='stretch')
 st.subheader("📌 Executive Insights")
 
 st.write(f"""
-- On-Time Delivery Rate: {on_time:.2f}% indicating operational performance.
-- Average Delay: {avg_delay:.2f} days affecting customer satisfaction.
-- Late Delivery Risk: {late_risk:.2f}% indicating logistics inefficiencies.
-- Certain shipping modes show higher delay frequency.
-- Regional bottlenecks identified through geographic visualization.
-- ML identifies key drivers influencing delivery delays.
+- On-Time Delivery Rate: {on_time:.2f}%
+- Average Delay: {avg_delay:.2f} days
+- Late Delivery Risk: {late_risk:.2f}%
+- Efficiency Index: {efficiency:.2f}
 """)
 
 # -----------------------------
